@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'main.dart'; // To access AppColors
 import 'login_screen.dart'; // For Logout navigation
 import 'superadmin_screen.dart'; // For Superadmin Controls
 
 class ProfileView extends StatelessWidget {
-  const ProfileView({super.key});
+  final bool isSuperadmin;
+  const ProfileView({super.key, this.isSuperadmin = false});
 
   @override
   Widget build(BuildContext context) {
@@ -19,8 +21,10 @@ class ProfileView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildSocietyInfoCard(),
-                const SizedBox(height: 16),
-                _buildSuperadminControls(context),
+                if (isSuperadmin) ...[
+                  const SizedBox(height: 16),
+                  _buildSuperadminControls(context),
+                ],
                 const SizedBox(height: 16),
                 _buildPreferencesSection(),
                 const SizedBox(height: 16),
@@ -269,9 +273,17 @@ class ProfileView extends StatelessWidget {
     return SizedBox(
       width: double.infinity,
       child: OutlinedButton.icon(
-        onPressed: () {
-          // Play reverse exit animation or simply navigate back to login
-          Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+        onPressed: () async {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.clear();
+
+          if (!context.mounted) return;
+
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(builder: (_) => const LoginScreen()),
+            (route) => false,
+          );
         },
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(vertical: 16),

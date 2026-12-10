@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'main.dart'; // For AppColors
 import 'initial_balance_screen.dart';
+import 'superadmin_dashboard_screen.dart';
 
 class SuperAdminScreen extends StatelessWidget {
   const SuperAdminScreen({super.key});
@@ -21,7 +22,7 @@ class SuperAdminScreen extends StatelessWidget {
                 children: [
                   _buildSectionTitle('Manage'),
                   const SizedBox(height: 12),
-                  _buildManageSection(),
+                  _buildManageSection(context),
                   const SizedBox(height: 24),
 
                   _buildSectionTitle('Accounts'),
@@ -118,14 +119,21 @@ class SuperAdminScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildManageSection() {
+  Widget _buildManageSection(BuildContext context) {
     return Column(
       children: [
         _buildListTile('Staff Directory', 'Manage internal ERP staff', Icons.badge_outlined),
         const SizedBox(height: 12),
         _buildListTile('Entry Book Logs', 'System-wide transaction history', Icons.history_edu),
         const SizedBox(height: 12),
-        _buildListTile('Societies Directory', 'Manage onboarded housing societies', Icons.location_city),
+        _buildListTile(
+          'Societies Directory', 
+          'Manage onboarded housing societies', 
+          Icons.location_city,
+          onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const SuperadminDashboardScreen()));
+          },
+        ),
       ],
     );
   }

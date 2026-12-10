@@ -1,9 +1,25 @@
 import 'package:flutter/material.dart';
+import 'balance_sheet_screen.dart';
+import 'category_list_screen.dart';
+import 'ledger_account_screen.dart';
 import 'main.dart'; // To access AppColors
+import 'member_outstanding_screen.dart';
+import 'pnl_screen.dart';
 import 'vendor_details_screen.dart';
 
 class AllModulesScreen extends StatelessWidget {
-  const AllModulesScreen({super.key});
+  final String? societyCode;
+  final bool isSuperadmin;
+  final bool isAdmin;
+  final String? userRole;
+
+  const AllModulesScreen({
+    super.key,
+    this.societyCode,
+    this.isSuperadmin = false,
+    this.isAdmin = false,
+    this.userRole,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -21,7 +37,7 @@ class AllModulesScreen extends StatelessWidget {
                 children: [
                   _buildSectionTitle('Financial Reports'),
                   const SizedBox(height: 12),
-                  _buildFinancialReports(),
+                  _buildFinancialReports(context),
                   const SizedBox(height: 24),
 
                   _buildSectionTitle('Accounting & Registers'),
@@ -115,15 +131,49 @@ class AllModulesScreen extends StatelessWidget {
   }
 
   // --- Horizontal Landscape Cards for Core Financials ---
-  Widget _buildFinancialReports() {
+  Widget _buildFinancialReports(BuildContext context) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       clipBehavior: Clip.none,
       child: Row(
         children: [
-          _buildLandscapeCard('Balance Sheet', 'Yearly financial position', Icons.account_balance, isPrimary: true),
+          InkWell(
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BalanceSheetScreen(
+                    initialSocietyCode: societyCode,
+                    initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                    isSuperadmin: isSuperadmin,
+                    isAdmin: isAdmin,
+                    userRole: userRole,
+                  ),
+                ),
+              );
+            },
+            borderRadius: BorderRadius.circular(20),
+            child: _buildLandscapeCard('Balance Sheet', 'Yearly financial position', Icons.account_balance, isPrimary: true),
+          ),
           const SizedBox(width: 12),
-          _buildLandscapeCard('P & L Accounts', 'Income vs Expenditure', Icons.analytics, isPrimary: false),
+          InkWell(
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PnlAccountsScreen(
+                    initialSocietyCode: societyCode,
+                    initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                    isSuperadmin: isSuperadmin,
+                    isAdmin: isAdmin,
+                    userRole: userRole,
+                  ),
+                ),
+              );
+            },
+            borderRadius: BorderRadius.circular(20),
+            child: _buildLandscapeCard('P & L Accounts', 'Income vs Expenditure', Icons.analytics, isPrimary: false),
+          ),
           const SizedBox(width: 12),
           _buildLandscapeCard('Trial Balance', 'Ledger balances summary', Icons.balance, isPrimary: false),
         ],
@@ -191,7 +241,36 @@ class AllModulesScreen extends StatelessWidget {
             color: Colors.transparent,
             child: InkWell(
               borderRadius: BorderRadius.circular(20),
-              onTap: () {},
+              onTap: () {
+                final String title = registers[index]['title'] as String;
+                if (title == 'Ledger Account') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LedgerAccountScreen(
+                        initialSocietyCode: societyCode,
+                        initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                        isSuperadmin: isSuperadmin,
+                        isAdmin: isAdmin,
+                        userRole: userRole,
+                      ),
+                    ),
+                  );
+                } else if (title == 'Category List') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CategoryListScreen(
+                        initialSocietyCode: societyCode,
+                        initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                        isSuperadmin: isSuperadmin,
+                        isAdmin: isAdmin,
+                        userRole: userRole,
+                      ),
+                    ),
+                  );
+                }
+              },
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: Column(
@@ -225,14 +304,44 @@ class AllModulesScreen extends StatelessWidget {
   Widget _buildComplianceList(BuildContext context) {
     return Column(
       children: [
-        _buildListTile('Member Outstanding', 'Track overdue society dues', Icons.warning_amber_rounded, isAlert: true),
+        _buildListTile(
+          'Member Outstanding',
+          'Track overdue society dues',
+          Icons.warning_amber_rounded,
+          isAlert: true,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => MemberOutstandingScreen(
+                  initialSocietyCode: societyCode,
+                  initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                  isSuperadmin: isSuperadmin,
+                  isAdmin: isAdmin,
+                  userRole: userRole,
+                ),
+              ),
+            );
+          },
+        ),
         const SizedBox(height: 12),
         _buildListTile(
           'Vendor Details', 
           'Manage external vendors and payments', 
           Icons.storefront,
           onTap: () {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const VendorDetailsScreen()));
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => VendorDetailsScreen(
+                  initialSocietyCode: societyCode,
+                  initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                  isSuperAdmin: isSuperadmin,
+                  isAdmin: isAdmin,
+                  userRole: userRole,
+                ),
+              ),
+            );
           },
         ),
         const SizedBox(height: 12),

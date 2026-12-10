@@ -1,16 +1,42 @@
 import 'package:flutter/material.dart';
-import 'society_overview_screen.dart';
-import 'member_details_screen.dart';
-import 'entry_book_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'all_modules_screen.dart';
 import 'bank_details_screen.dart';
-import 'vendor_details_screen.dart';
 import 'cash_book_screen.dart';
+import 'entry_book_screen.dart';
+import 'ledger_account_screen.dart';
 import 'login_screen.dart';
+import 'member_details_screen.dart';
 import 'profile_screen.dart';
+import 'society_overview_screen.dart';
+import 'vendor_details_screen.dart';
 
-void main() {
-  runApp(const GruhLekhaApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  
+  await Supabase.initialize(
+    url: 'https://afugsrhxpdcbqcsksnli.supabase.co',
+    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFmdWdzcmh4cGRjYnFjc2tzbmxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3ODUyNjQsImV4cCI6MjExMjM2MTI2NH0.lbFW77xVVlJjVTbZP_ZdPs5MojTnUrWZGpbp445o1-E',
+  );
+
+  final prefs = await SharedPreferences.getInstance();
+  final bool isLoggedIn = prefs.getBool('is_logged_in') ?? false;
+  final String? societyCode = prefs.getString('society_code');
+  final String? flatNo = prefs.getString('flat_no');
+  final String? username = prefs.getString('username');
+  final String? role = prefs.getString('role');
+  final bool isSuperadmin = prefs.getBool('is_superadmin') ?? false;
+
+  runApp(GruhLekhaApp(
+    isLoggedIn: isLoggedIn,
+    societyCode: societyCode,
+    flatNo: flatNo,
+    username: username,
+    role: role,
+    isSuperadmin: isSuperadmin,
+  ));
 }
 
 class AppColors {
@@ -25,7 +51,22 @@ class AppColors {
 }
 
 class GruhLekhaApp extends StatelessWidget {
-  const GruhLekhaApp({super.key});
+  final bool isLoggedIn;
+  final String? societyCode;
+  final String? flatNo;
+  final String? username;
+  final String? role;
+  final bool isSuperadmin;
+
+  const GruhLekhaApp({
+    super.key,
+    this.isLoggedIn = false,
+    this.societyCode,
+    this.flatNo,
+    this.username,
+    this.role,
+    this.isSuperadmin = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -45,13 +86,86 @@ class GruhLekhaApp extends StatelessWidget {
         fontFamily: 'Roboto', // Using default font, can be updated later
         useMaterial3: true,
       ),
-      home: const LoginScreen(),
+      home: isLoggedIn
+          ? ResidentDashboard(
+              isSuperadmin: isSuperadmin,
+              societyCode: societyCode,
+              flatNo: flatNo,
+              username: username,
+              role: role,
+            )
+          : const LoginScreen(),
+    );
+  }
+}
+
+class SkeletonBox extends StatefulWidget {
+  final double width;
+  final double height;
+  final double borderRadius;
+
+  const SkeletonBox({
+    super.key,
+    required this.width,
+    required this.height,
+    this.borderRadius = 8,
+  });
+
+  @override
+  State<SkeletonBox> createState() => _SkeletonBoxState();
+}
+
+class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            color: Color.lerp(Colors.grey.shade200, Colors.grey.shade300, _controller.value),
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+          ),
+        );
+      },
     );
   }
 }
 
 class ResidentDashboard extends StatefulWidget {
-  const ResidentDashboard({super.key});
+  final bool isSuperadmin;
+  final String? societyCode;
+  final String? flatNo;
+  final String? username;
+  final String? role;
+
+  const ResidentDashboard({
+    super.key,
+    this.isSuperadmin = false,
+    this.societyCode,
+    this.flatNo,
+    this.username,
+    this.role,
+  });
 
   @override
   State<ResidentDashboard> createState() => _ResidentDashboardState();
@@ -59,12 +173,58 @@ class ResidentDashboard extends StatefulWidget {
 
 class _ResidentDashboardState extends State<ResidentDashboard> {
   int _currentIndex = 0;
+  double _maintenanceDue = 0;
+  String _displayName = 'Resident User';
+  String _displayFlat = 'N/A';
+  String _userRole = 'RESIDENT';
+  bool _isLoadingMember = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _displayName = widget.username ?? 'Resident User';
+    _displayFlat = widget.flatNo ?? 'N/A';
+    _userRole = (widget.role ?? 'RESIDENT').toUpperCase();
+    _fetchLoggedInMemberData();
+  }
+
+  Future<void> _fetchLoggedInMemberData() async {
+    if (widget.societyCode == null && widget.flatNo == null) return;
+    setState(() => _isLoadingMember = true);
+
+    try {
+      dynamic query = Supabase.instance.client.from('members').select('*');
+      if (widget.societyCode != null) {
+        query = query.eq('society_code', widget.societyCode!);
+      }
+      if (widget.flatNo != null && widget.flatNo!.isNotEmpty) {
+        query = query.eq('flat_no', widget.flatNo!);
+      }
+
+      final response = await query;
+      if (response is List && response.isNotEmpty) {
+        final data = response.first as Map<String, dynamic>;
+        if (mounted) {
+          setState(() {
+            _displayName = data['member_name'] ?? _displayName;
+            _displayFlat = data['flat_no'] ?? _displayFlat;
+            _maintenanceDue = double.tryParse((data['previous_outstanding'] ?? 0).toString()) ?? 0;
+            _isLoadingMember = false;
+          });
+        }
+      } else {
+        if (mounted) setState(() => _isLoadingMember = false);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _isLoadingMember = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: _currentIndex == 3
-          ? const ProfileView()
+          ? ProfileView(isSuperadmin: widget.isSuperadmin)
           : _currentIndex == 0
               ? _buildHomeView()
               : const Center(child: Text('Module under construction', style: TextStyle(color: AppColors.textMuted, fontSize: 16))),
@@ -167,7 +327,6 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
       clipBehavior: Clip.none,
       children: [
         Container(
-          // Adjust height so it nicely encompasses the profile info and the top half of the card
           height: 260,
           width: double.infinity,
           decoration: const BoxDecoration(
@@ -188,10 +347,10 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                   color: Colors.white,
                   shape: BoxShape.circle,
                 ),
-                padding: const EdgeInsets.all(6.0), // Adds internal padding so the logo doesn't clip the edges
+                padding: const EdgeInsets.all(6.0),
                 child: Image.asset(
                   'assets/images/logo.png',
-                  fit: BoxFit.contain, // Ensures the entire logo is visible without cropping
+                  fit: BoxFit.contain,
                 ),
               ),
               const SizedBox(width: 12),
@@ -200,13 +359,20 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('Namaste,', style: TextStyle(color: Colors.white70, fontSize: 14)),
-                    const Text('Prem Yerunkar', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                    _isLoadingMember
+                        ? const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 4.0),
+                            child: SkeletonBox(width: 130, height: 22, borderRadius: 6),
+                          )
+                        : Text(_displayName, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
                     Row(
                       children: [
                         const Icon(Icons.location_on, color: Colors.white70, size: 14),
                         const SizedBox(width: 4),
-                        const Text('Tower G + Flat 1204', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                        _isLoadingMember
+                            ? const SkeletonBox(width: 80, height: 16, borderRadius: 4)
+                            : Text('Flat $_displayFlat', style: const TextStyle(color: Colors.white70, fontSize: 13)),
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -214,7 +380,7 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                             color: AppColors.limeGreen,
                             borderRadius: BorderRadius.circular(4),
                           ),
-                          child: const Text('OWNER', style: TextStyle(color: AppColors.headerDark, fontSize: 10, fontWeight: FontWeight.w900)),
+                          child: Text(_userRole, style: const TextStyle(color: AppColors.headerDark, fontSize: 10, fontWeight: FontWeight.w900)),
                         ),
                       ],
                     ),
@@ -232,8 +398,6 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
             ],
           ),
         ),
-        // By wrapping the card in a column and adding a spacer to the top, it avoids explicit Stack positioning constraints
-        // which can cause height clipping in scroll views.
         Padding(
           padding: const EdgeInsets.only(top: 140, left: 16, right: 16),
           child: _buildMaintenanceCard(),
@@ -243,6 +407,8 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
   }
 
   Widget _buildMaintenanceCard() {
+    final bool isOverdue = _maintenanceDue > 0;
+
     return Card(
       elevation: 4,
       shadowColor: Colors.black.withOpacity(0.1),
@@ -251,43 +417,60 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
         padding: const EdgeInsets.all(20.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          // Removed intrinsic constraints, letting it dictate its own natural height
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Row(
                   children: [
-                    Container(height: 8, width: 8, decoration: const BoxDecoration(color: AppColors.primaryGreen, shape: BoxShape.circle)),
+                    Container(height: 8, width: 8, decoration: BoxDecoration(color: isOverdue ? Colors.orange : AppColors.primaryGreen, shape: BoxShape.circle)),
                     const SizedBox(width: 4),
                     Container(height: 8, width: 8, decoration: const BoxDecoration(color: AppColors.textMuted, shape: BoxShape.circle)),
                     const SizedBox(width: 8),
-                    const Text('Maintenance due', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w600)),
+                    const Text('Contribution due', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w600)),
                   ],
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: const Color(0xFFFFF4E5), borderRadius: BorderRadius.circular(8)),
-                  child: Row(
-                    children: const [
-                      Icon(Icons.schedule, color: Color(0xFFD97706), size: 14),
-                      SizedBox(width: 4),
-                      Text('2 days left', style: TextStyle(color: Color(0xFFD97706), fontSize: 12, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                )
+                _isLoadingMember
+                    ? const SkeletonBox(width: 100, height: 24, borderRadius: 8)
+                    : Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isOverdue ? const Color(0xFFFFF4E5) : AppColors.lightGreenSurface,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(isOverdue ? Icons.schedule : Icons.check_circle, color: isOverdue ? const Color(0xFFD97706) : AppColors.primaryGreen, size: 14),
+                            const SizedBox(width: 4),
+                            Text(
+                              isOverdue ? 'Pending Dues' : 'No Dues Pending',
+                              style: TextStyle(
+                                color: isOverdue ? const Color(0xFFD97706) : AppColors.primaryGreen,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
               ],
             ),
-            const SizedBox(height: 8),
-            const Text('₹8,450', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: AppColors.textDark)),
-            const Text('Due by 10 Dec + Nov 2026', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+            const SizedBox(height: 12),
+            _isLoadingMember
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4.0),
+                    child: SkeletonBox(width: 150, height: 36, borderRadius: 8),
+                  )
+                : Text('₹${_maintenanceDue.toStringAsFixed(0)}', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: AppColors.textDark)),
+            const SizedBox(height: 4),
+            Text(isOverdue ? 'Due amount from member account' : 'All Contribution bills cleared', style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
             const SizedBox(height: 16),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
-              child: const LinearProgressIndicator(
-                value: 0.75,
+              child: LinearProgressIndicator(
+                value: isOverdue ? 0.35 : 1.0,
                 backgroundColor: AppColors.lightGreenSurface,
-                valueColor: AlwaysStoppedAnimation<Color>(AppColors.primaryGreen),
+                valueColor: AlwaysStoppedAnimation<Color>(isOverdue ? Colors.orange : AppColors.primaryGreen),
                 minHeight: 6,
               ),
             ),
@@ -295,7 +478,7 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: const [
-                Text('Paid ₹22,000 this year', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                Text('Account Status', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 Text('Receipts', style: TextStyle(color: AppColors.primaryGreen, fontWeight: FontWeight.bold, fontSize: 12)),
               ],
             ),
@@ -379,15 +562,75 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                 borderRadius: BorderRadius.circular(16),
                 onTap: () {
                   if (action['label'] == 'Society\nOverview') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const SocietyOverviewScreen()));
+                    final bool isSuper = widget.isSuperadmin || widget.role?.toLowerCase() == 'superadmin';
+                    final bool isAdm = widget.role?.toLowerCase() == 'admin';
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => SocietyOverviewScreen(
+                          societyCode: widget.societyCode,
+                          isSuperadmin: isSuper,
+                          isAdmin: isAdm,
+                          userRole: widget.role,
+                        ),
+                      ),
+                    );
                   } else if (action['label'] == 'Member\nDetails') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const MemberDetailsScreen()));
+                    final bool isSuper = widget.isSuperadmin || widget.role?.toLowerCase() == 'superadmin';
+                    final bool isAdm = widget.role?.toLowerCase() == 'admin';
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => MemberDetailsScreen(
+                          initialSocietyCode: widget.societyCode,
+                          initialSocietyName: widget.societyCode != null ? "Society (${widget.societyCode})" : null,
+                          isSuperAdmin: isSuper,
+                          isAdmin: isAdm,
+                          userRole: widget.role,
+                        ),
+                      ),
+                    );
                   } else if (action['label'] == 'Entry\nBook') {
                     Navigator.push(context, MaterialPageRoute(builder: (_) => const EntryBookScreen()));
                   } else if (action['label'] == 'Bank\nDetails') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const BankDetailsScreen()));
+                    final bool isSuper = widget.isSuperadmin || widget.role?.toLowerCase() == 'superadmin';
+                    final bool isAdm = widget.role?.toLowerCase() == 'admin';
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => BankDetailsScreen(
+                          initialSocietyCode: widget.societyCode,
+                          initialSocietyName: widget.societyCode != null ? "Society (${widget.societyCode})" : null,
+                          isSuperAdmin: isSuper,
+                          isAdmin: isAdm,
+                          userRole: widget.role,
+                        ),
+                      ),
+                    );
                   } else if (action['label'] == 'Cash\nBook') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const CashBookScreen()));
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CashBookScreen(
+                          initialSocietyCode: widget.societyCode,
+                        ),
+                      ),
+                    );
+                  } else if (action['label'] == 'Ledger\nAccount') {
+                    final bool isSuper = widget.isSuperadmin || widget.role?.toLowerCase() == 'superadmin';
+                    final bool isAdm = widget.role?.toLowerCase() == 'admin';
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LedgerAccountScreen(
+                          initialSocietyCode: widget.societyCode,
+                          initialSocietyName: widget.societyCode != null ? "Society (${widget.societyCode})" : null,
+                          isSuperadmin: isSuper,
+                          isAdmin: isAdm,
+                          userRole: widget.role,
+                        ),
+                      ),
+                    );
                   }
                 },
                 child: SizedBox(
