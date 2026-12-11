@@ -277,6 +277,36 @@ class _MemberDetailsScreenState extends State<MemberDetailsScreen> {
     }
   }
 
+  Future<void> _syncMemberOutstandingToAccountHeads() async {
+    if (_societyCode == null) return;
+    try {
+      final res = await Supabase.instance.client
+          .from('members')
+          .select('previous_outstanding')
+          .eq('society_code', _societyCode!);
+
+      double totalPrevOutstanding = 0.0;
+      if (res is List && res.isNotEmpty) {
+        for (var m in res) {
+          totalPrevOutstanding += double.tryParse((m['previous_outstanding'] ?? 0).toString()) ?? 0.0;
+        }
+      }
+
+      await Supabase.instance.client.from('account_heads').upsert({
+        'society_code': _societyCode,
+        'head_name': 'Member outstanding',
+        'group_name': 'Assets',
+        'category_name': 'Current Assets',
+        'initial_balance': totalPrevOutstanding,
+        'visible_receipts': true,
+        'visible_payments': false,
+        'visible_self_transfer': false,
+        'visible_journal': true,
+        'is_reserved': true,
+      }, onConflict: 'society_code,head_name');
+    } catch (_) {}
+  }
+
   Future<void> _fetchMembers() async {
     if (_societyCode == null) return;
     setState(() => _isLoading = true);
@@ -296,6 +326,7 @@ class _MemberDetailsScreenState extends State<MemberDetailsScreen> {
         _isLoading = false;
       });
       _filterMembers(_searchController.text);
+      _syncMemberOutstandingToAccountHeads();
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);

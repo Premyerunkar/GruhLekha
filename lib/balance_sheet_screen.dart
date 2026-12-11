@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main.dart'; // To access AppColors
+import 'test_date_config.dart';
 
 class BalanceSheetScreen extends StatefulWidget {
   final String? initialSocietyCode;
@@ -32,18 +33,9 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> with TickerProv
   late TabController _tabController;
   RealtimeChannel? _realtimeChannel;
 
-  // Dynamic Financial Year Calculation
-  static String getDynamicCurrentFy([DateTime? date]) {
-    final now = date ?? DateTime.now();
-    int startYear = now.month >= 4 ? now.year : now.year - 1;
-    return '$startYear - ${startYear + 1} (Current FY)';
-  }
-
-  static String getDynamicPreviousFy([DateTime? date]) {
-    final now = date ?? DateTime.now();
-    int startYear = now.month >= 4 ? now.year - 1 : now.year - 2;
-    return '$startYear - ${startYear + 1} (Previous FY)';
-  }
+  // Dynamic Financial Year Calculation using FinancialYearConfig
+  static String getDynamicCurrentFy([DateTime? date]) => FinancialYearConfig.getCurrentFyString(date);
+  static String getDynamicPreviousFy([DateTime? date]) => FinancialYearConfig.getPreviousFyString(date);
 
   late final List<String> _financialYears = [
     getDynamicPreviousFy(),
@@ -339,10 +331,19 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> with TickerProv
     final String hName = (head['head_name'] ?? '').toString().toLowerCase();
     final bool isCash = hName.contains('cash');
     final bool isBank = hName.contains('bank') || (head['category_name'] ?? '').toString().toLowerCase().contains('bank');
+    final bool isMemberOutstanding = hName.contains('member outstanding') || hName.contains('member_outstanding');
 
     double netChanges = 0.0;
 
-    if (isCash || isBank) {
+    if (isMemberOutstanding) {
+      // MEMBER OUTSTANDING DYNAMICS: Initial Carried Forward - Receipts Paid
+      double totalMemberReceipts = 0.0;
+      for (var r in _receipts) {
+        totalMemberReceipts += (r['total_amount'] ?? 0.0).toDouble();
+      }
+      final double net = initBal - totalMemberReceipts;
+      return net < 0 ? 0.0 : net;
+    } else if (isCash || isBank) {
       // Receipts Inflows
       for (var r in _receipts) {
         final String m = (r['payment_method'] ?? '').toString().toLowerCase();

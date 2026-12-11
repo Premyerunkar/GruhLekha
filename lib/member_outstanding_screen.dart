@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main.dart'; // To access AppColors
+import 'test_date_config.dart';
 
 class MemberOutstandingScreen extends StatefulWidget {
   final String? initialSocietyCode;
@@ -32,6 +33,8 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
   List<dynamic> _filteredMembers = [];
   Map<String, double> _flatTotalPaidMap = {};
   Map<String, Map<int, double>> _flatMonthPaidMap = {};
+  Map<String, double> _flatCurrentFyPaidMap = {};
+  Map<String, double> _flatPriorFyPaidMap = {};
 
   bool _isLoading = true;
   final TextEditingController _searchController = TextEditingController();
@@ -290,7 +293,6 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
           .select('*')
           .eq('society_code', _societyCode!);
 
-      // RESIDENT ROLE: RESTRICT DISPLAY STRICTLY TO RESIDENT'S OWN FLAT RECORD ONLY
       if (_isResident && _sessionFlatNo != null && _sessionFlatNo!.isNotEmpty) {
         memberQuery = memberQuery.eq('flat_no', _sessionFlatNo!);
       }
@@ -305,6 +307,10 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
       final receipts = rRes is List ? rRes : [];
       final Map<String, double> totalPaidMap = {};
       final Map<String, Map<int, double>> monthPaidMap = {};
+      final Map<String, double> currentFyPaidMap = {};
+      final Map<String, double> priorFyPaidMap = {};
+
+      final DateTime fyStartDate = FinancialYearConfig.getFyStartDate();
 
       for (var r in receipts) {
         final String flat = (r['flat_no'] ?? '').toString();
@@ -317,12 +323,22 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
           if (rDateStr.isNotEmpty) {
             final DateTime? dt = DateTime.tryParse(rDateStr);
             if (dt != null) {
-              final int mNum = dt.month; // 1..12
+              final int mNum = dt.month;
               if (!monthPaidMap.containsKey(flat)) {
                 monthPaidMap[flat] = {};
               }
               monthPaidMap[flat]![mNum] = (monthPaidMap[flat]![mNum] ?? 0.0) + amt;
+
+              if (dt.isBefore(fyStartDate)) {
+                priorFyPaidMap[flat] = (priorFyPaidMap[flat] ?? 0.0) + amt;
+              } else {
+                currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + amt;
+              }
+            } else {
+              currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + amt;
             }
+          } else {
+            currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + amt;
           }
         }
       }
@@ -334,6 +350,8 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
           _filteredMembers = list;
           _flatTotalPaidMap = totalPaidMap;
           _flatMonthPaidMap = monthPaidMap;
+          _flatCurrentFyPaidMap = currentFyPaidMap;
+          _flatPriorFyPaidMap = priorFyPaidMap;
           _isLoading = false;
         });
         _filterMembers(_searchController.text);
@@ -361,14 +379,19 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
 
   double _computePendingDues(Map<String, dynamic> m) {
     final String flat = (m['flat_no'] ?? '').toString();
-    final double prevOutstanding = double.tryParse((m['previous_outstanding'] ?? 0).toString()) ?? 0.0;
+    final double rawPrevOutstanding = double.tryParse((m['previous_outstanding'] ?? 0).toString()) ?? 0.0;
     final double monthlyContrib = double.tryParse((m['monthly_contribution'] ?? 0).toString()) ?? 0.0;
     final double annualContrib = double.tryParse((m['annual_contribution'] ?? (monthlyContrib * 12)).toString()) ?? (monthlyContrib * 12);
 
-    final double totalAllowed = prevOutstanding + annualContrib;
-    final double totalPaid = _flatTotalPaidMap[flat] ?? 0.0;
+    final double priorPaid = _flatPriorFyPaidMap[flat] ?? 0.0;
+    final double currentFyPaid = _flatCurrentFyPaidMap[flat] ?? 0.0;
 
-    final double netDues = totalAllowed - totalPaid;
+    final double carriedForwardPrevOut = rawPrevOutstanding - priorPaid;
+    final double effectivePrevOut = carriedForwardPrevOut < 0 ? 0.0 : carriedForwardPrevOut;
+
+    final double totalAllowed = effectivePrevOut + annualContrib;
+    final double netDues = totalAllowed - currentFyPaid;
+
     return netDues < 0 ? 0.0 : netDues;
   }
 
@@ -640,8 +663,11 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
         final String flat = m['flat_no'] ?? 'N/A';
         final String phone = m['phone'] ?? m['mobile'] ?? 'N/A';
 
-        final double prevOutstanding = double.tryParse((m['previous_outstanding'] ?? 0).toString()) ?? 0.0;
+        final double rawPrevOutstanding = double.tryParse((m['previous_outstanding'] ?? 0).toString()) ?? 0.0;
         final double monthlyContrib = double.tryParse((m['monthly_contribution'] ?? 0).toString()) ?? 0.0;
+
+        final double priorPaid = _flatPriorFyPaidMap[flat] ?? 0.0;
+        final double effectivePrevOut = (rawPrevOutstanding - priorPaid) < 0 ? 0.0 : (rawPrevOutstanding - priorPaid);
 
         final double pendingDues = _computePendingDues(m);
         final bool hasDues = pendingDues > 0;
@@ -657,7 +683,7 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
           ),
           child: ExpansionTile(
             shape: const Border(),
-            initiallyExpanded: _isResident, // Auto expand for resident
+            initiallyExpanded: _isResident,
             leading: CircleAvatar(
               radius: 20,
               backgroundColor: AppColors.lightGreenSurface,
@@ -697,7 +723,6 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Warning / Status Banner
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
@@ -713,7 +738,7 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
                           Expanded(
                             child: Text(
                               hasDues
-                                  ? 'Outstanding Balance: ₹ ${pendingDues.toStringAsFixed(2)} (Prev: ₹ $prevOutstanding + FY Dues)'
+                                  ? 'Outstanding Balance: ₹ ${pendingDues.toStringAsFixed(2)} (Rolled-Over Prev Dues: ₹ ${effectivePrevOut.toStringAsFixed(2)})'
                                   : 'ALL DUES CLEARED FOR CURRENT FINANCIAL YEAR ✓ (No further transaction needed)',
                               style: TextStyle(
                                 fontSize: 12,
@@ -730,7 +755,6 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
                     const Text('Financial Year Monthly Breakdown (April - March)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
                     const SizedBox(height: 10),
 
-                    // April to March Month Grid with Paid Amounts
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'activity_logger.dart';
 import 'main.dart'; // To access AppColors
 
 class ReceiptLineItem {
@@ -12,10 +13,14 @@ class ReceiptLineItem {
 
 class EntryBookScreen extends StatefulWidget {
   final String? initialSocietyCode;
+  final String? initialAccountHead;
+  final double? initialAmount;
 
   const EntryBookScreen({
     super.key,
     this.initialSocietyCode,
+    this.initialAccountHead,
+    this.initialAmount,
   });
 
   @override
@@ -45,6 +50,9 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
   bool _isFetchingMember = false;
   String? _memberFetchError;
   bool _isSavingReceipt = false;
+
+  double _memberNetRemainingDues = 999999.0;
+  bool _isCheckingDues = false;
 
   // --- PAYMENTS TAB STATE & CONTROLLERS ---
   DateTime _paymentDate = DateTime.now();
@@ -107,6 +115,16 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
   void initState() {
     super.initState();
     _societyCode = widget.initialSocietyCode;
+
+    if (widget.initialAccountHead != null || widget.initialAmount != null) {
+      final String head = widget.initialAccountHead ?? 'Member contribution';
+      final String amtStr = (widget.initialAmount != null && widget.initialAmount! > 0)
+          ? widget.initialAmount!.toStringAsFixed(0)
+          : '';
+      _receiptLineItems = [
+        ReceiptLineItem(selectedHead: head, amountCtrl: TextEditingController(text: amtStr)),
+      ];
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _loadSessionFromPrefs();
@@ -293,7 +311,12 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'receipts',
-            callback: (payload) => _updateInvoiceNumbersRealtime(),
+            callback: (payload) {
+              _updateInvoiceNumbersRealtime();
+              if (_receiptFlatCtrl.text.isNotEmpty) {
+                _checkNetRemainingDuesForFlat(_receiptFlatCtrl.text);
+              }
+            },
           )
           .onPostgresChanges(
             event: PostgresChangeEvent.all,
@@ -411,6 +434,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
       setState(() {
         _allAccountHeads = [
           {'head_name': 'Maintenance Charges', 'visible_receipts': true, 'visible_payments': false, 'visible_journal': true},
+          {'head_name': 'Member contribution', 'visible_receipts': true, 'visible_payments': false, 'visible_journal': true},
           {'head_name': 'Water Charges', 'visible_receipts': false, 'visible_payments': true, 'visible_journal': true},
           {'head_name': 'Electricity Bill', 'visible_receipts': false, 'visible_payments': true, 'visible_journal': true},
           {'head_name': 'Lift AMC', 'visible_receipts': false, 'visible_payments': true, 'visible_journal': true},
@@ -440,6 +464,52 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
       }
     }
     return list;
+  }
+
+  Future<void> _checkNetRemainingDuesForFlat(String flatNo) async {
+    if (_societyCode == null || flatNo.trim().isEmpty) return;
+    setState(() => _isCheckingDues = true);
+
+    try {
+      final mRes = await Supabase.instance.client
+          .from('members')
+          .select('*')
+          .eq('society_code', _societyCode!)
+          .eq('flat_no', flatNo.trim());
+
+      if (mRes is List && mRes.isNotEmpty) {
+        final m = mRes.first;
+        final double prevOut = double.tryParse((m['previous_outstanding'] ?? 0).toString()) ?? 0.0;
+        final double monthly = double.tryParse((m['monthly_contribution'] ?? 0).toString()) ?? 0.0;
+        final double annual = double.tryParse((m['annual_contribution'] ?? (monthly * 12)).toString()) ?? (monthly * 12);
+        final double totalAllowedDues = prevOut + annual;
+
+        final pastRecs = await Supabase.instance.client
+            .from('receipts')
+            .select('total_amount')
+            .eq('society_code', _societyCode!)
+            .eq('flat_no', flatNo.trim());
+
+        double totalPaidSoFar = 0.0;
+        if (pastRecs is List && pastRecs.isNotEmpty) {
+          for (var pr in pastRecs) {
+            totalPaidSoFar += (pr['total_amount'] ?? 0.0).toDouble();
+          }
+        }
+
+        final double netDues = totalAllowedDues - totalPaidSoFar;
+        if (mounted) {
+          setState(() {
+            _memberNetRemainingDues = netDues < 0 ? 0.0 : netDues;
+            _isCheckingDues = false;
+          });
+        }
+      } else {
+        if (mounted) setState(() => _isCheckingDues = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isCheckingDues = false);
+    }
   }
 
   // --- SUFFICIENT BALANCE CALCULATOR ---
@@ -807,6 +877,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
             _isFetchingMember = false;
             _memberFetchError = null;
           });
+          _checkNetRemainingDuesForFlat(queryFlat);
         } else {
           setState(() {
             _receiptMemberNameCtrl.clear();
@@ -1053,7 +1124,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
 
     setState(() => _isSavingReceipt = true);
 
-    // --- VERIFY IF DUES FOR THIS FLAT ARE FULLY CLEARED ---
+    // --- VERIFY IF DUES FOR THIS FLAT ARE FULLY CLEARED OR OVERPAID ---
     try {
       final mRes = await Supabase.instance.client
           .from('members')
@@ -1123,6 +1194,12 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
 
         await Supabase.instance.client.from('receipts').insert(payload);
         saved = true;
+
+        ActivityLogger.log(
+          title: 'Receipt Created',
+          details: 'Saved Receipt $invoiceNo for Flat $flatNo ($memberName) of ₹ ${totalAmt.toStringAsFixed(2)}',
+          role: _sessionRole ?? 'User',
+        );
 
         if (!mounted) return;
         setState(() => _isSavingReceipt = false);
@@ -1703,7 +1780,6 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isResident) {
-      // Resident User: Strictly Receipts tab accessible only, locked to their own flat
       return Scaffold(
         backgroundColor: const Color(0xFFF4F7F5),
         body: Column(
@@ -1731,7 +1807,6 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
       );
     }
 
-    // Superadmin & Admin User: All 5 Tabs
     return DefaultTabController(
       length: 5,
       child: Scaffold(
@@ -1858,6 +1933,8 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
     final availableHeads = _getHeadsForType('Receipts');
     final String formattedDate = '${_receiptDate.day.toString().padLeft(2, '0')} ${_monthName(_receiptDate.month)} ${_receiptDate.year}';
     final double totalAmount = _calculatedReceiptTotal;
+    final bool isExcess = totalAmount > _memberNetRemainingDues;
+    final bool isDuesCleared = _memberNetRemainingDues <= 0 && !_isCheckingDues;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -1891,7 +1968,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
                 const SizedBox(height: 6),
                 TextField(
                   controller: _receiptFlatCtrl,
-                  readOnly: _isResident, // LOCKED FOR RESIDENT
+                  readOnly: _isResident,
                   onChanged: (val) {
                     if (!_isResident) _fetchMemberByFlat(val);
                   },
@@ -2069,13 +2146,37 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
           ]),
           const SizedBox(height: 24),
 
+          if (isExcess) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.red.shade200),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.red, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Entered amount (₹ ${totalAmount.toStringAsFixed(2)}) exceeds remaining dues (₹ ${_memberNetRemainingDues.toStringAsFixed(2)}). Overpayment is not allowed.',
+                      style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
           _buildTotalAmount('₹ ${totalAmount.toStringAsFixed(2)}'),
           const SizedBox(height: 24),
 
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: _isSavingReceipt ? null : _saveReceiptEntry,
+              onPressed: (isExcess || isDuesCleared || _isSavingReceipt) ? null : _saveReceiptEntry,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primaryGreen,
                 foregroundColor: Colors.white,

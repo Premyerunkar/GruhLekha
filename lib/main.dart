@@ -1,16 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'activity_history_screen.dart';
+import 'activity_logger.dart';
 import 'all_modules_screen.dart';
+import 'all_news_feeds_screen.dart';
 import 'bank_details_screen.dart';
 import 'cash_book_screen.dart';
 import 'entry_book_screen.dart';
 import 'ledger_account_screen.dart';
 import 'login_screen.dart';
 import 'member_details_screen.dart';
+import 'news_article_screen.dart';
+import 'news_service.dart';
 import 'profile_screen.dart';
 import 'society_overview_screen.dart';
+import 'trial_balance_screen.dart';
 import 'vendor_details_screen.dart';
 
 Future<void> main() async {
@@ -178,6 +185,10 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
   String _displayFlat = 'N/A';
   String _userRole = 'RESIDENT';
   bool _isLoadingMember = false;
+  bool _isContributionAmountVisible = false;
+
+  List<NewsArticleItem> _newsFeeds = [];
+  bool _isLoadingNews = true;
 
   @override
   void initState() {
@@ -186,6 +197,17 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
     _displayFlat = widget.flatNo ?? 'N/A';
     _userRole = (widget.role ?? 'RESIDENT').toUpperCase();
     _fetchLoggedInMemberData();
+    _loadNewsFeeds();
+  }
+
+  Future<void> _loadNewsFeeds() async {
+    final articles = await NewsService.fetchHousingFeeds();
+    if (mounted) {
+      setState(() {
+        _newsFeeds = articles;
+        _isLoadingNews = false;
+      });
+    }
   }
 
   Future<void> _fetchLoggedInMemberData() async {
@@ -265,32 +287,40 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
   }
 
   Widget _buildHomeView() {
-    return SingleChildScrollView(
-      child: Column(
-        children: [
-          _buildHeaderSection(),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 16),
-                _buildQuickActions(),
-                const SizedBox(height: 24),
-                _buildExpectedToday(),
-                const SizedBox(height: 16),
-                _buildInviteButton(),
-                const SizedBox(height: 24),
-                _buildSocietyBuzz(),
-                const SizedBox(height: 24),
-                _buildPromoCard(),
-                const SizedBox(height: 16),
-                _buildTicketStatus(),
-                const SizedBox(height: 40),
-              ],
+    return RefreshIndicator(
+      onRefresh: () async {
+        await _fetchLoggedInMemberData();
+        await _loadNewsFeeds();
+      },
+      color: AppColors.primaryGreen,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: Column(
+          children: [
+            _buildHeaderSection(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 16),
+                  _buildQuickActions(),
+                  const SizedBox(height: 24),
+                  _buildFeedsSection(),
+                  const SizedBox(height: 16),
+                  _buildInviteButton(),
+                  const SizedBox(height: 24),
+                  _buildSocietyBuzz(),
+                  const SizedBox(height: 24),
+                  _buildPromoCard(),
+                  const SizedBox(height: 16),
+                  _buildTicketStatus(),
+                  const SizedBox(height: 40),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -298,7 +328,22 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
   Widget _buildNavItem(IconData icon, String label, int index) {
     final isSelected = _currentIndex == index;
     return InkWell(
-      onTap: () => setState(() => _currentIndex = index),
+      onTap: () {
+        if (index == 1) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => EntryBookScreen(
+                initialSocietyCode: widget.societyCode,
+                initialAccountHead: 'Member contribution',
+                initialAmount: _maintenanceDue,
+              ),
+            ),
+          );
+        } else {
+          setState(() => _currentIndex = index);
+        }
+      },
       child: Column(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -461,7 +506,28 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                     padding: EdgeInsets.symmetric(vertical: 4.0),
                     child: SkeletonBox(width: 150, height: 36, borderRadius: 8),
                   )
-                : Text('₹${_maintenanceDue.toStringAsFixed(0)}', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: AppColors.textDark)),
+                : Row(
+                    children: [
+                      Text(
+                        _isContributionAmountVisible ? '₹${_maintenanceDue.toStringAsFixed(0)}' : '₹ ••••••',
+                        style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: AppColors.textDark),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: () {
+                          setState(() {
+                            _isContributionAmountVisible = !_isContributionAmountVisible;
+                          });
+                        },
+                        icon: Icon(
+                          _isContributionAmountVisible ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                          color: AppColors.primaryGreen,
+                          size: 22,
+                        ),
+                        tooltip: _isContributionAmountVisible ? 'Hide Amount' : 'Show Amount',
+                      ),
+                    ],
+                  ),
             const SizedBox(height: 4),
             Text(isOverdue ? 'Due amount from member account' : 'All Contribution bills cleared', style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
             const SizedBox(height: 16),
@@ -487,7 +553,18 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () {},
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => EntryBookScreen(
+                            initialSocietyCode: widget.societyCode,
+                            initialAccountHead: 'Member contribution',
+                            initialAmount: _maintenanceDue,
+                          ),
+                        ),
+                      );
+                    },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primaryGreen,
                       foregroundColor: Colors.white,
@@ -502,7 +579,12 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () {},
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const ActivityHistoryScreen()),
+                      );
+                    },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.lightGreenSurface,
                       foregroundColor: AppColors.primaryGreen,
@@ -631,6 +713,21 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
                         ),
                       ),
                     );
+                  } else if (action['label'] == 'Trial\nBalance') {
+                    final bool isSuper = widget.isSuperadmin || widget.role?.toLowerCase() == 'superadmin';
+                    final bool isAdm = widget.role?.toLowerCase() == 'admin';
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => TrialBalanceScreen(
+                          initialSocietyCode: widget.societyCode,
+                          initialSocietyName: widget.societyCode != null ? "Society (${widget.societyCode})" : null,
+                          isSuperadmin: isSuper,
+                          isAdmin: isAdm,
+                          userRole: widget.role,
+                        ),
+                      ),
+                    );
                   }
                 },
                 child: SizedBox(
@@ -670,124 +767,162 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
     );
   }
 
-  Widget _buildExpectedToday() {
+  Widget _buildFeedsSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: const [
-            Text('Expected today', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textDark)),
-            Text('Gate log >', style: TextStyle(color: AppColors.primaryGreen, fontWeight: FontWeight.bold, fontSize: 14)),
+          children: [
+            const Text('Feeds', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.textDark)),
+            GestureDetector(
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AllNewsFeedsScreen()),
+                );
+              },
+              child: const Text('More Feeds >', style: TextStyle(color: AppColors.primaryGreen, fontWeight: FontWeight.bold, fontSize: 13)),
+            ),
           ],
         ),
-        const SizedBox(height: 16),
-        Card(
-          elevation: 0,
-          color: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 24,
-                      backgroundColor: Colors.grey[200],
-                      backgroundImage: const NetworkImage('https://i.pravatar.cc/150?img=11'),
+        const SizedBox(height: 14),
+
+        if (_isLoadingNews)
+          const SizedBox(
+            height: 200,
+            child: Center(child: CircularProgressIndicator(color: AppColors.primaryGreen)),
+          )
+        else if (_newsFeeds.isEmpty)
+          Container(
+            height: 180,
+            width: double.infinity,
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+            child: const Center(child: Text('No news feeds available currently.', style: TextStyle(color: AppColors.textMuted))),
+          )
+        else
+          SizedBox(
+            height: 220,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              itemCount: _newsFeeds.length,
+              separatorBuilder: (c, i) => const SizedBox(width: 14),
+              itemBuilder: (context, index) {
+                final item = _newsFeeds[index];
+                final bool hasImg = item.imageUrl.isNotEmpty && item.imageUrl.startsWith('http');
+
+                return InkWell(
+                  onTap: () async {
+                    final nav = Navigator.of(context);
+                    if (item.link.startsWith('http')) {
+                      try {
+                        final uri = Uri.parse(item.link);
+                        if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+                          await launchUrl(uri, mode: LaunchMode.platformDefault);
+                        }
+                      } catch (_) {
+                        nav.push(
+                          MaterialPageRoute(
+                            builder: (_) => NewsArticleScreen(article: item),
+                          ),
+                        );
+                      }
+                    } else {
+                      nav.push(
+                        MaterialPageRoute(
+                          builder: (_) => NewsArticleScreen(article: item),
+                        ),
+                      );
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    width: 280,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.grey.shade200),
+                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 4))],
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                          child: Stack(
                             children: [
-                              const Text('Swiggy delivery', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                              const SizedBox(width: 8),
-                              const Text('AT GATE', style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold, fontSize: 12)),
+                              Container(
+                                height: 110,
+                                width: double.infinity,
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [AppColors.headerDark, AppColors.primaryGreen],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  ),
+                                ),
+                                child: hasImg
+                                    ? Image.network(
+                                        item.imageUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (c, e, s) => const Center(child: Icon(Icons.newspaper, color: Colors.white, size: 36)),
+                                      )
+                                    : const Center(child: Icon(Icons.newspaper, color: Colors.white, size: 36)),
+                              ),
+                              Positioned(
+                                top: 8,
+                                left: 8,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: AppColors.limeGreen, borderRadius: BorderRadius.circular(6)),
+                                  child: Text(
+                                    item.category,
+                                    style: const TextStyle(color: AppColors.headerDark, fontSize: 9, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
-                          const SizedBox(height: 2),
-                          const Text('OTP 4821 • Gate 2 • 2 min ago', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton(
-                        onPressed: () {},
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryGreen,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        child: const Text('Approve', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton(
-                        onPressed: () {},
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFF3F4F6),
-                          foregroundColor: AppColors.textDark,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        Padding(
+                          padding: const EdgeInsets.all(12.0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark, height: 1.3),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      item.sourceName,
+                                      style: const TextStyle(color: AppColors.primaryGreen, fontSize: 11, fontWeight: FontWeight.bold),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Text(
+                                    item.pubDate,
+                                    style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                        child: const Text('Deny', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF3F4F6),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: IconButton(
-                        icon: const Icon(Icons.call_outlined, color: AppColors.textDark),
-                        onPressed: () {},
-                      ),
-                    )
-                  ],
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Divider(),
-                ),
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 60,
-                      child: Stack(
-                        children: [
-                          const CircleAvatar(radius: 12, backgroundImage: NetworkImage('https://i.pravatar.cc/150?img=1')),
-                          Positioned(left: 15, child: CircleAvatar(radius: 12, backgroundColor: Colors.white, child: CircleAvatar(radius: 11, backgroundImage: NetworkImage('https://i.pravatar.cc/150?img=2')))),
-                          Positioned(left: 30, child: CircleAvatar(radius: 12, backgroundColor: Colors.white, child: CircleAvatar(radius: 11, backgroundImage: NetworkImage('https://i.pravatar.cc/150?img=3')))),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text('5 more visitors pre-approved for today', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                    ),
-                    const Icon(Icons.chevron_right, color: AppColors.textMuted),
-                  ],
-                )
-              ],
+                  ),
+                );
+              },
             ),
           ),
-        ),
       ],
     );
   }

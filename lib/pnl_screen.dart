@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main.dart'; // To access AppColors
+import 'test_date_config.dart';
 
 class PnlAccountsScreen extends StatefulWidget {
   final String? initialSocietyCode;
@@ -33,8 +34,7 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
   RealtimeChannel? _realtimeChannel;
 
   static String getDynamicCurrentFy([DateTime? date]) {
-    final now = date ?? DateTime.now();
-    int startYear = now.month >= 4 ? now.year : now.year - 1;
+    final startYear = FinancialYearConfig.getFyStartYear(date);
     return '$startYear - ${startYear + 1}';
   }
 
@@ -295,12 +295,35 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
       final pRes = await Supabase.instance.client.from('payments').select('*').eq('society_code', _societyCode!);
       final biRes = await Supabase.instance.client.from('bank_interests').select('*').eq('society_code', _societyCode!);
 
+      final DateTime fyStartDate = FinancialYearConfig.getFyStartDate();
+
+      final currentFyReceipts = (rRes is List ? rRes : []).where((r) {
+        final dStr = (r['receipt_date'] ?? '').toString();
+        if (dStr.isEmpty) return true;
+        final dt = DateTime.tryParse(dStr);
+        return dt == null || !dt.isBefore(fyStartDate);
+      }).toList();
+
+      final currentFyPayments = (pRes is List ? pRes : []).where((p) {
+        final dStr = (p['payment_date'] ?? '').toString();
+        if (dStr.isEmpty) return true;
+        final dt = DateTime.tryParse(dStr);
+        return dt == null || !dt.isBefore(fyStartDate);
+      }).toList();
+
+      final currentFyBankInterests = (biRes is List ? biRes : []).where((bi) {
+        final dStr = (bi['interest_date'] ?? '').toString();
+        if (dStr.isEmpty) return true;
+        final dt = DateTime.tryParse(dStr);
+        return dt == null || !dt.isBefore(fyStartDate);
+      }).toList();
+
       if (mounted) {
         setState(() {
           _accountHeads = ahRes is List ? ahRes : [];
-          _receipts = rRes is List ? rRes : [];
-          _payments = pRes is List ? pRes : [];
-          _bankInterests = biRes is List ? biRes : [];
+          _receipts = currentFyReceipts;
+          _payments = currentFyPayments;
+          _bankInterests = currentFyBankInterests;
           _isLoading = false;
         });
       }
@@ -309,7 +332,74 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
     }
   }
 
-  // --- STRICT TRANSACTION-BASED P&L COMPUTATION (NO INITIAL BALANCES) ---
+  // --- AUTOMATED P&L AUTO-ADJUSTMENT LOOP ---
+  Map<String, double> _computeAdjustedPnlTotals() {
+    double prevIncome = 0.0;
+    double prevExpense = 0.0;
+
+    for (var h in _accountHeads) {
+      final String gName = (h['group_name'] ?? '').toString().toLowerCase();
+      final double initBal = (h['initial_balance'] ?? 0.0).toDouble();
+      if (gName == 'income') {
+        prevIncome += initBal;
+      } else if (gName == 'expense') {
+        prevExpense += initBal;
+      }
+    }
+
+    double rawCurrIncome = 0.0;
+    for (var r in _receipts) {
+      final details = r['account_details'] as List? ?? [];
+      for (var d in details) {
+        rawCurrIncome += (d['amount'] ?? 0.0).toDouble();
+      }
+    }
+    for (var bi in _bankInterests) {
+      rawCurrIncome += (bi['total_amount'] ?? 0.0).toDouble();
+    }
+
+    double rawCurrExpense = 0.0;
+    for (var p in _payments) {
+      final details = p['account_details'] as List? ?? [];
+      for (var d in details) {
+        rawCurrExpense += (d['amount'] ?? 0.0).toDouble();
+      }
+    }
+
+    double adjIncome = rawCurrIncome;
+    double adjExpense = rawCurrExpense;
+
+    // RULE 1: If prevExpense < rawCurrIncome -> adjIncome = rawCurrIncome
+    if (prevExpense < rawCurrIncome && prevExpense > 0) {
+      adjIncome = rawCurrIncome;
+    }
+
+    // RULE 2: If prevIncome < rawCurrExpense -> adjExpense = rawCurrExpense - prevIncome
+    if (prevIncome < rawCurrExpense && prevIncome > 0) {
+      adjExpense = rawCurrExpense - prevIncome;
+    }
+
+    // RULE 3: If prevExpense > rawCurrIncome (LOSS) -> adjExpense = prevExpense - rawCurrIncome
+    if (prevExpense > rawCurrIncome) {
+      adjExpense = prevExpense - rawCurrIncome;
+    }
+
+    // RULE 4: If prevIncome > rawCurrExpense (PROFIT) -> adjIncome = prevIncome - rawCurrExpense
+    if (prevIncome > rawCurrExpense) {
+      adjIncome = prevIncome - rawCurrExpense;
+    }
+
+    return {
+      'prev_income': prevIncome,
+      'prev_expense': prevExpense,
+      'curr_income': rawCurrIncome,
+      'curr_expense': rawCurrExpense,
+      'adj_income': adjIncome < 0 ? 0.0 : adjIncome,
+      'adj_expense': adjExpense < 0 ? 0.0 : adjExpense,
+      'net_surplus': (adjIncome - adjExpense),
+    };
+  }
+
   List<Map<String, dynamic>> _getPnlHeadsForGroup(String groupType) {
     final List<Map<String, dynamic>> result = [];
 
@@ -323,8 +413,6 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
       final bool vJournal = h['visible_journal'] == true;
       final bool isHideAll = !vReceipts && !vPayments && !vSelfTransfer && !vJournal;
 
-      // STRICT EXCLUSION FILTERS:
-      // Exclude if Group is 'None', Category is 'None', or Visibility is 'None (Hide All)'
       if (gName.toLowerCase() == groupType.toLowerCase() &&
           cat.toLowerCase() != 'none' &&
           cat.trim().isNotEmpty &&
@@ -368,20 +456,12 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
     return result;
   }
 
-  double _calculateGroupTotal(String groupType) {
-    final list = _getPnlHeadsForGroup(groupType);
-    double sum = 0.0;
-    for (var item in list) {
-      sum += (item['amount'] as double);
-    }
-    return sum;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final double totalIncome = _calculateGroupTotal('Income');
-    final double totalExpense = _calculateGroupTotal('Expense');
-    final double netSurplus = totalIncome - totalExpense;
+    final adjPnl = _computeAdjustedPnlTotals();
+    final double totalIncome = adjPnl['adj_income']!;
+    final double totalExpense = adjPnl['adj_expense']!;
+    final double netSurplus = adjPnl['net_surplus']!;
     final bool isSurplus = netSurplus >= 0;
 
     return Scaffold(
@@ -482,7 +562,7 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
           const SizedBox(width: 8),
           Text('Current FY ${getDynamicCurrentFy()} Statement', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
           const Spacer(),
-          const Text('Transaction Ledger', style: TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+          const Text('Auto-Adjusted Ledger', style: TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
         ],
       ),
     );
@@ -504,7 +584,7 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Total Income', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  const Text('Adjusted Income', style: TextStyle(color: Colors.white70, fontSize: 12)),
                   const SizedBox(height: 2),
                   Text('₹ ${totalIncome.toStringAsFixed(2)}', style: const TextStyle(color: AppColors.limeGreen, fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
@@ -513,7 +593,7 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Text('Total Expenses', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  const Text('Adjusted Expenses', style: TextStyle(color: Colors.white70, fontSize: 12)),
                   const SizedBox(height: 2),
                   Text('₹ ${totalExpense.toStringAsFixed(2)}', style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, fontSize: 16)),
                 ],
@@ -533,7 +613,7 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
                 Icon(isSurplus ? Icons.trending_up : Icons.trending_down, size: 18, color: isSurplus ? AppColors.limeGreen : Colors.red),
                 const SizedBox(width: 8),
                 Text(
-                  isSurplus ? 'Net Surplus: ₹ ${netSurplus.toStringAsFixed(2)}' : 'Net Deficit: ₹ ${netSurplus.abs().toStringAsFixed(2)}',
+                  isSurplus ? 'Net Surplus (Profit): ₹ ${netSurplus.toStringAsFixed(2)}' : 'Net Deficit (Loss): ₹ ${netSurplus.abs().toStringAsFixed(2)}',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: isSurplus ? AppColors.limeGreen : Colors.red.shade900),
                 ),
               ],

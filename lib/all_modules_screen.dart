@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'balance_sheet_screen.dart';
 import 'category_list_screen.dart';
+import 'i_j_register_screen.dart';
 import 'ledger_account_screen.dart';
 import 'main.dart'; // To access AppColors
 import 'member_outstanding_screen.dart';
 import 'pnl_screen.dart';
+import 'share_capital_screen.dart';
+import 'trial_balance_screen.dart';
 import 'vendor_details_screen.dart';
 
 class AllModulesScreen extends StatelessWidget {
@@ -175,7 +178,24 @@ class AllModulesScreen extends StatelessWidget {
             child: _buildLandscapeCard('P & L Accounts', 'Income vs Expenditure', Icons.analytics, isPrimary: false),
           ),
           const SizedBox(width: 12),
-          _buildLandscapeCard('Trial Balance', 'Ledger balances summary', Icons.balance, isPrimary: false),
+          InkWell(
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TrialBalanceScreen(
+                    initialSocietyCode: societyCode,
+                    initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                    isSuperadmin: isSuperadmin,
+                    isAdmin: isAdmin,
+                    userRole: userRole,
+                  ),
+                ),
+              );
+            },
+            borderRadius: BorderRadius.circular(20),
+            child: _buildLandscapeCard('Trial Balance', 'Ledger balances summary', Icons.balance, isPrimary: false),
+          ),
         ],
       ),
     );
@@ -248,6 +268,32 @@ class AllModulesScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (_) => LedgerAccountScreen(
+                        initialSocietyCode: societyCode,
+                        initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                        isSuperadmin: isSuperadmin,
+                        isAdmin: isAdmin,
+                        userRole: userRole,
+                      ),
+                    ),
+                  );
+                } else if (title == 'Share Capital') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ShareCapitalScreen(
+                        initialSocietyCode: societyCode,
+                        initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
+                        isSuperadmin: isSuperadmin,
+                        isAdmin: isAdmin,
+                        userRole: userRole,
+                      ),
+                    ),
+                  );
+                } else if (title == 'I & J Register') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => IJRegisterScreen(
                         initialSocietyCode: societyCode,
                         initialSocietyName: societyCode != null ? "Society ($societyCode)" : null,
                         isSuperadmin: isSuperadmin,
