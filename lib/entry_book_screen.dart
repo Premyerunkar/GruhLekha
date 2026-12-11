@@ -486,14 +486,24 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
 
         final pastRecs = await Supabase.instance.client
             .from('receipts')
-            .select('total_amount')
+            .select('*')
             .eq('society_code', _societyCode!)
             .eq('flat_no', flatNo.trim());
 
         double totalPaidSoFar = 0.0;
         if (pastRecs is List && pastRecs.isNotEmpty) {
           for (var pr in pastRecs) {
-            totalPaidSoFar += (pr['total_amount'] ?? 0.0).toDouble();
+            final List<dynamic> details = pr['account_details'] as List? ?? [];
+            if (details.isNotEmpty) {
+              for (var d in details) {
+                final String hName = (d['head_name'] ?? '').toString().toLowerCase();
+                if (hName.contains('contribution') || hName.contains('maintenance')) {
+                  totalPaidSoFar += (d['amount'] ?? 0.0).toDouble();
+                }
+              }
+            } else {
+              totalPaidSoFar += (pr['total_amount'] ?? 0.0).toDouble();
+            }
           }
         }
 
@@ -1074,6 +1084,18 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
     return total;
   }
 
+  double get _calculatedMemberContribTotal {
+    double sum = 0.0;
+    for (var item in _receiptLineItems) {
+      final String hName = item.selectedHead.toLowerCase();
+      if (hName.contains('contribution') || hName.contains('maintenance')) {
+        final amt = double.tryParse(item.amountCtrl.text.trim()) ?? 0.0;
+        sum += amt;
+      }
+    }
+    return sum;
+  }
+
   double get _calculatedPaymentTotal {
     double total = 0.0;
     for (var item in _paymentLineItems) {
@@ -1141,14 +1163,24 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
 
         final pastRecs = await Supabase.instance.client
             .from('receipts')
-            .select('total_amount')
+            .select('*')
             .eq('society_code', _societyCode!)
             .eq('flat_no', flatNo);
 
         double totalPaidSoFar = 0.0;
         if (pastRecs is List && pastRecs.isNotEmpty) {
           for (var pr in pastRecs) {
-            totalPaidSoFar += (pr['total_amount'] ?? 0.0).toDouble();
+            final List<dynamic> details = pr['account_details'] as List? ?? [];
+            if (details.isNotEmpty) {
+              for (var d in details) {
+                final String hName = (d['head_name'] ?? '').toString().toLowerCase();
+                if (hName.contains('contribution') || hName.contains('maintenance')) {
+                  totalPaidSoFar += (d['amount'] ?? 0.0).toDouble();
+                }
+              }
+            } else {
+              totalPaidSoFar += (pr['total_amount'] ?? 0.0).toDouble();
+            }
           }
         }
 
@@ -1160,12 +1192,20 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
           return;
         }
 
-        if (totalAmt > netDuesRemaining) {
+        double memberContribTotal = 0.0;
+        for (var item in validLineItems) {
+          final String hName = (item['head_name'] ?? '').toString().toLowerCase();
+          if (hName.contains('contribution') || hName.contains('maintenance')) {
+            memberContribTotal += (item['amount'] ?? 0.0).toDouble();
+          }
+        }
+
+        if (memberContribTotal > netDuesRemaining) {
           setState(() => _isSavingReceipt = false);
           _showOverpaymentWarningModal(
             flatNo: flatNo,
             memberName: memberName,
-            attemptedAmount: totalAmt,
+            attemptedAmount: memberContribTotal,
             remainingDues: netDuesRemaining,
           );
           return;
@@ -1933,7 +1973,8 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
     final availableHeads = _getHeadsForType('Receipts');
     final String formattedDate = '${_receiptDate.day.toString().padLeft(2, '0')} ${_monthName(_receiptDate.month)} ${_receiptDate.year}';
     final double totalAmount = _calculatedReceiptTotal;
-    final bool isExcess = totalAmount > _memberNetRemainingDues;
+    final double memberContribTotal = _calculatedMemberContribTotal;
+    final bool isExcessMemberContrib = memberContribTotal > _memberNetRemainingDues;
     final bool isDuesCleared = _memberNetRemainingDues <= 0 && !_isCheckingDues;
 
     return SingleChildScrollView(
@@ -2146,7 +2187,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
           ]),
           const SizedBox(height: 24),
 
-          if (isExcess) ...[
+          if (isExcessMemberContrib) ...[
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -2160,7 +2201,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Entered amount (₹ ${totalAmount.toStringAsFixed(2)}) exceeds remaining dues (₹ ${_memberNetRemainingDues.toStringAsFixed(2)}). Overpayment is not allowed.',
+                      'Member Contribution amount (₹ ${memberContribTotal.toStringAsFixed(2)}) exceeds remaining dues (₹ ${_memberNetRemainingDues.toStringAsFixed(2)}). Overpayment is not allowed.',
                       style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -2176,7 +2217,7 @@ class _EntryBookScreenState extends State<EntryBookScreen> {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: (isExcess || isDuesCleared || _isSavingReceipt) ? null : _saveReceiptEntry,
+              onPressed: (isExcessMemberContrib || isDuesCleared || _isSavingReceipt) ? null : _saveReceiptEntry,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primaryGreen,
                 foregroundColor: Colors.white,

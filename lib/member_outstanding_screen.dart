@@ -314,11 +314,23 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
 
       for (var r in receipts) {
         final String flat = (r['flat_no'] ?? '').toString();
-        final double amt = (r['total_amount'] ?? 0.0).toDouble();
         final String rDateStr = (r['receipt_date'] ?? '').toString();
+        final List<dynamic> details = r['account_details'] as List? ?? [];
 
-        if (flat.isNotEmpty && amt > 0) {
-          totalPaidMap[flat] = (totalPaidMap[flat] ?? 0.0) + amt;
+        double memberContribAmountInReceipt = 0.0;
+        if (details.isNotEmpty) {
+          for (var d in details) {
+            final String hName = (d['head_name'] ?? '').toString().toLowerCase();
+            if (hName.contains('contribution') || hName.contains('maintenance')) {
+              memberContribAmountInReceipt += (d['amount'] ?? 0.0).toDouble();
+            }
+          }
+        } else {
+          memberContribAmountInReceipt = (r['total_amount'] ?? 0.0).toDouble();
+        }
+
+        if (flat.isNotEmpty && memberContribAmountInReceipt > 0) {
+          totalPaidMap[flat] = (totalPaidMap[flat] ?? 0.0) + memberContribAmountInReceipt;
 
           if (rDateStr.isNotEmpty) {
             final DateTime? dt = DateTime.tryParse(rDateStr);
@@ -327,18 +339,18 @@ class _MemberOutstandingScreenState extends State<MemberOutstandingScreen> {
               if (!monthPaidMap.containsKey(flat)) {
                 monthPaidMap[flat] = {};
               }
-              monthPaidMap[flat]![mNum] = (monthPaidMap[flat]![mNum] ?? 0.0) + amt;
+              monthPaidMap[flat]![mNum] = (monthPaidMap[flat]![mNum] ?? 0.0) + memberContribAmountInReceipt;
 
               if (dt.isBefore(fyStartDate)) {
-                priorFyPaidMap[flat] = (priorFyPaidMap[flat] ?? 0.0) + amt;
+                priorFyPaidMap[flat] = (priorFyPaidMap[flat] ?? 0.0) + memberContribAmountInReceipt;
               } else {
-                currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + amt;
+                currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + memberContribAmountInReceipt;
               }
             } else {
-              currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + amt;
+              currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + memberContribAmountInReceipt;
             }
           } else {
-            currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + amt;
+            currentFyPaidMap[flat] = (currentFyPaidMap[flat] ?? 0.0) + memberContribAmountInReceipt;
           }
         }
       }

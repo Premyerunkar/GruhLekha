@@ -347,24 +347,8 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
       }
     }
 
-    double rawCurrIncome = 0.0;
-    for (var r in _receipts) {
-      final details = r['account_details'] as List? ?? [];
-      for (var d in details) {
-        rawCurrIncome += (d['amount'] ?? 0.0).toDouble();
-      }
-    }
-    for (var bi in _bankInterests) {
-      rawCurrIncome += (bi['total_amount'] ?? 0.0).toDouble();
-    }
-
-    double rawCurrExpense = 0.0;
-    for (var p in _payments) {
-      final details = p['account_details'] as List? ?? [];
-      for (var d in details) {
-        rawCurrExpense += (d['amount'] ?? 0.0).toDouble();
-      }
-    }
+    final double rawCurrIncome = _calculateGroupTotal('Income');
+    final double rawCurrExpense = _calculateGroupTotal('Expense');
 
     double adjIncome = rawCurrIncome;
     double adjExpense = rawCurrExpense;
@@ -454,6 +438,15 @@ class _PnlAccountsScreenState extends State<PnlAccountsScreen> with TickerProvid
     }
 
     return result;
+  }
+
+  double _calculateGroupTotal(String groupType) {
+    final list = _getPnlHeadsForGroup(groupType);
+    double sum = 0.0;
+    for (var item in list) {
+      sum += (item['amount'] as double);
+    }
+    return sum;
   }
 
   @override

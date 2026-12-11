@@ -266,6 +266,42 @@ class _InitialBalanceScreenState extends State<InitialBalanceScreen> with Ticker
     }
   }
 
+  Future<void> _ensureReservedHeadsExist(List<AccountHeadItem> existing) async {
+    if (_societyCode == null) return;
+
+    final List<AccountHeadItem> requiredDefaults = [
+      AccountHeadItem(headName: 'Cash in hand', groupName: 'Assets', categoryName: 'Current Assets', initialBalance: 0.0, visibleReceipts: true, visiblePayments: true, isReserved: true),
+      AccountHeadItem(headName: 'Member outstanding', groupName: 'Assets', categoryName: 'Current Assets', initialBalance: 0.0, visibleReceipts: true, isReserved: true),
+      AccountHeadItem(headName: 'Sinking funds', groupName: 'Liabilities', categoryName: 'Reserves & Surplus', initialBalance: 0.0, visibleReceipts: true, isReserved: true),
+      AccountHeadItem(headName: 'Sundry creditors', groupName: 'Liabilities', categoryName: 'Current Liabilities', initialBalance: 0.0, visiblePayments: true, isReserved: true),
+      AccountHeadItem(headName: 'Member contribution', groupName: 'Liabilities', categoryName: 'Current Liabilities', initialBalance: 0.0, visibleReceipts: true, isReserved: true),
+      AccountHeadItem(headName: 'Current income', groupName: 'Income', categoryName: 'Operating Income', initialBalance: 0.0, visibleReceipts: true, isReserved: true),
+      AccountHeadItem(headName: 'Previous income', groupName: 'Income', categoryName: 'Operating Income', initialBalance: 0.0, visibleReceipts: true, isReserved: true),
+      AccountHeadItem(headName: 'Current expense', groupName: 'Expense', categoryName: 'Utility Expense', initialBalance: 0.0, visiblePayments: true, isReserved: true),
+      AccountHeadItem(headName: 'Previous expense', groupName: 'Expense', categoryName: 'Utility Expense', initialBalance: 0.0, visiblePayments: true, isReserved: true),
+      AccountHeadItem(headName: 'Maintenance Charges', groupName: 'Income', categoryName: 'Operating Income', initialBalance: 0.0, visibleReceipts: true, visibleJournal: true),
+      AccountHeadItem(headName: 'Water Charges', groupName: 'Expense', categoryName: 'Utility Expense', initialBalance: 0.0, visiblePayments: true),
+      AccountHeadItem(headName: 'Electricity Bill', groupName: 'Expense', categoryName: 'Utility Expense', initialBalance: 0.0, visiblePayments: true),
+      AccountHeadItem(headName: 'Lift AMC', groupName: 'Expense', categoryName: 'Maintenance Expense', initialBalance: 0.0, visiblePayments: true),
+    ];
+
+    final Set<String> existingLower = existing.map((e) => e.headName.trim().toLowerCase()).toSet();
+
+    for (var req in requiredDefaults) {
+      if (!existingLower.contains(req.headName.trim().toLowerCase())) {
+        final map = req.toMap();
+        map['society_code'] = _societyCode;
+        try {
+          final res = await Supabase.instance.client.from('account_heads').insert(map).select('*').single();
+          req.id = res['id']?.toString();
+          existing.add(req);
+        } catch (_) {
+          existing.add(req);
+        }
+      }
+    }
+  }
+
   Future<void> _fetchAccountHeads() async {
     if (_societyCode == null) return;
     setState(() => _isLoading = true);
@@ -277,25 +313,23 @@ class _InitialBalanceScreenState extends State<InitialBalanceScreen> with Ticker
           .eq('society_code', _societyCode!)
           .order('head_name', ascending: true);
 
-      if (mounted) {
-        final List<AccountHeadItem> fetched = (response as List)
-            .map((e) => AccountHeadItem.fromMap(e as Map<String, dynamic>))
-            .toList();
+      final List<AccountHeadItem> fetched = (response as List)
+          .map((e) => AccountHeadItem.fromMap(e as Map<String, dynamic>))
+          .toList();
 
+      await _ensureReservedHeadsExist(fetched);
+
+      if (mounted) {
         for (var h in fetched) {
           if (h.categoryName.isNotEmpty && !_customCategories.contains(h.categoryName)) {
             _customCategories.add(h.categoryName);
           }
         }
 
-        if (fetched.isEmpty) {
-          _populateDefaultHeads();
-        } else {
-          setState(() {
-            _accountHeads = fetched;
-            _isLoading = false;
-          });
-        }
+        setState(() {
+          _accountHeads = fetched;
+          _isLoading = false;
+        });
       }
     } catch (_) {
       if (mounted) {

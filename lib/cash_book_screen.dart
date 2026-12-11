@@ -1037,6 +1037,7 @@ class _CashBookScreenState extends State<CashBookScreen> {
                 method: r['method'] ?? 'Cash',
                 amount: '₹ ${(r['amount'] as double).toStringAsFixed(2)}',
                 themeColor: AppColors.headerDark,
+                raw: Map<String, dynamic>.from(r['raw'] ?? {}),
               );
             },
           ),
@@ -1093,10 +1094,190 @@ class _CashBookScreenState extends State<CashBookScreen> {
                 method: p['method'] ?? 'Cash',
                 amount: '₹ ${(p['amount'] as double).toStringAsFixed(2)}',
                 themeColor: dangerRedDark,
+                raw: Map<String, dynamic>.from(p['raw'] ?? {}),
               );
             },
           ),
       ],
+    );
+  }
+
+  void _showItemizedTransactionModal(Map<String, dynamic> raw, bool isReceipt) {
+    final String inv = (raw['invoice_no'] ?? 'N/A').toString();
+    final String date = (raw['receipt_date'] ?? raw['payment_date'] ?? raw['transfer_date'] ?? raw['interest_date'] ?? raw['date'] ?? 'Today').toString();
+    final String party = (raw['member_name'] ?? raw['vendor_name'] ?? raw['bank_account'] ?? raw['name'] ?? 'N/A').toString();
+    final String refCode = raw['flat_no'] != null
+        ? 'Flat: ${raw['flat_no']}'
+        : (raw['vendor_code'] != null ? 'Vendor: ${raw['vendor_code']}' : (raw['bank_account'] != null ? 'Bank Interest' : 'Self Transfer'));
+    final double total = (raw['total_amount'] ?? raw['amount'] ?? 0.0).toDouble();
+    final String method = (raw['payment_method'] ?? raw['method'] ?? raw['bank_account'] ?? 'Direct Transfer').toString();
+    final List<dynamic> details = raw['account_details'] as List? ?? [];
+    final double fineAmt = double.tryParse((raw['fine_amount'] ?? 0).toString()) ?? 0.0;
+    final String note = (raw['note'] ?? '').toString();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        height: MediaQuery.of(ctx).size.height * 0.70,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
+        ),
+        child: Column(
+          children: [
+            const SizedBox(height: 12),
+            Container(height: 4, width: 40, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2))),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: isReceipt ? AppColors.lightGreenSurface : Colors.orange.shade50,
+                        child: Icon(isReceipt ? Icons.call_received : Icons.call_made, color: isReceipt ? AppColors.primaryGreen : Colors.orange.shade700, size: 20),
+                      ),
+                      const SizedBox(width: 10),
+                      Text('Inv: $inv', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.textDark)),
+                    ],
+                  ),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                ],
+              ),
+            ),
+            const Divider(),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildDetailRow('Date', date),
+                    _buildDetailRow('Party / Reference', '$party ($refCode)'),
+                    _buildDetailRow('Clearing Method', method),
+                    if (note.isNotEmpty) _buildDetailRow('Note / Remarks', note),
+                    const SizedBox(height: 16),
+
+                    const Text('ITEMIZED ACCOUNT HEADS BREAKDOWN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppColors.textMuted, letterSpacing: 0.8)),
+                    const SizedBox(height: 10),
+
+                    if (details.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: AppColors.appBackground, borderRadius: BorderRadius.circular(10)),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(raw['accountHead'] ?? (isReceipt ? 'Receipt' : 'Payment'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
+                            Text('₹ ${total.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
+                          ],
+                        ),
+                      )
+                    else
+                      ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: details.length,
+                        separatorBuilder: (c, i) => const SizedBox(height: 8),
+                        itemBuilder: (context, dIdx) {
+                          final item = details[dIdx];
+                          final String headName = (item['head_name'] ?? 'Account Head').toString();
+                          final double itemAmt = double.tryParse((item['amount'] ?? 0).toString()) ?? 0.0;
+
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: AppColors.appBackground,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.grey.shade200),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.subdirectory_arrow_right, size: 16, color: AppColors.primaryGreen),
+                                    const SizedBox(width: 8),
+                                    Text(headName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
+                                  ],
+                                ),
+                                Text('₹ ${itemAmt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textDark)),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+
+                    if (fineAmt > 0) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(10)),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Fine / Penalty Amount', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.orange)),
+                            Text('₹ ${fineAmt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.orange)),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 16),
+                    const Divider(),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Total Voucher Amount', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.textDark)),
+                        Text('₹ ${total.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: isReceipt ? AppColors.primaryGreen : Colors.red.shade700)),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Downloading PDF Voucher for $inv...'), backgroundColor: AppColors.primaryGreen),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryGreen,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.download_outlined, size: 20),
+                        label: const Text('Download Official PDF Voucher', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4.0),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+          Text(value, style: const TextStyle(fontSize: 13, color: AppColors.textDark, fontWeight: FontWeight.bold)),
+        ],
+      ),
     );
   }
 
@@ -1109,56 +1290,67 @@ class _CashBookScreenState extends State<CashBookScreen> {
     required String method,
     required String amount,
     required Color themeColor,
+    required Map<String, dynamic> raw,
   }) {
     return Container(
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.grey.shade200),
       ),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: AppColors.appBackground, borderRadius: BorderRadius.circular(6)),
-                    child: Text('Inv: $invoiceNo', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.textDark)),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(date, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                ],
-              ),
-              Text(amount, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: isReceipt ? AppColors.primaryGreen : Colors.red.shade700)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: isReceipt ? AppColors.lightGreenSurface : Colors.orange.shade50, shape: BoxShape.circle),
-                child: Icon(isReceipt ? Icons.call_received : Icons.call_made, color: isReceipt ? AppColors.primaryGreen : Colors.orange.shade700, size: 20),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _showItemizedTransactionModal(raw, isReceipt),
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.textDark)),
-                    const SizedBox(height: 2),
-                    Text('$accountHead • Via $method', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(color: AppColors.appBackground, borderRadius: BorderRadius.circular(6)),
+                          child: Text('Inv: $invoiceNo', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.textDark)),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(date, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                      ],
+                    ),
+                    Text(amount, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: isReceipt ? AppColors.primaryGreen : Colors.red.shade700)),
                   ],
                 ),
-              ),
-            ],
-          )
-        ],
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: isReceipt ? AppColors.lightGreenSurface : Colors.orange.shade50, shape: BoxShape.circle),
+                      child: Icon(isReceipt ? Icons.call_received : Icons.call_made, color: isReceipt ? AppColors.primaryGreen : Colors.orange.shade700, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.textDark)),
+                          const SizedBox(height: 2),
+                          Text('$accountHead • Via $method', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right, color: AppColors.textMuted, size: 20),
+                  ],
+                )
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

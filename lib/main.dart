@@ -49,7 +49,7 @@ Future<void> main() async {
 class AppColors {
   static const Color headerDark = Color(0xFF13322B);
   static const Color primaryGreen = Color(0xFF186049);
-  static const Color appBackground = Color(0xFFF2F6F3);
+  static const Color appBackground = Color(0xFFF8FAF9);
   static const Color limeGreen = Color(0xFFD5F067);
   static const Color lightGreenSurface = Color(0xFFE8F1EC);
   static const Color textDark = Color(0xFF1A1A1A);
@@ -226,11 +226,45 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
       final response = await query;
       if (response is List && response.isNotEmpty) {
         final data = response.first as Map<String, dynamic>;
+        final String fNo = (data['flat_no'] ?? widget.flatNo ?? '').toString();
+
+        final double prevOut = double.tryParse((data['previous_outstanding'] ?? 0).toString()) ?? 0.0;
+        final double monthly = double.tryParse((data['monthly_contribution'] ?? 0).toString()) ?? 0.0;
+        final double annual = double.tryParse((data['annual_contribution'] ?? (monthly * 12)).toString()) ?? (monthly * 12);
+        final double totalAllowed = prevOut + annual;
+
+        double totalPaidSoFar = 0.0;
+        if (widget.societyCode != null && fNo.isNotEmpty) {
+          final rRes = await Supabase.instance.client
+              .from('receipts')
+              .select('*')
+              .eq('society_code', widget.societyCode!)
+              .eq('flat_no', fNo);
+
+          if (rRes is List && rRes.isNotEmpty) {
+            for (var r in rRes) {
+              final List<dynamic> details = r['account_details'] as List? ?? [];
+              if (details.isNotEmpty) {
+                for (var d in details) {
+                  final String hName = (d['head_name'] ?? '').toString().toLowerCase();
+                  if (hName.contains('contribution') || hName.contains('maintenance')) {
+                    totalPaidSoFar += (d['amount'] ?? 0.0).toDouble();
+                  }
+                }
+              } else {
+                totalPaidSoFar += (r['total_amount'] ?? 0.0).toDouble();
+              }
+            }
+          }
+        }
+
+        final double netDue = totalAllowed - totalPaidSoFar;
+
         if (mounted) {
           setState(() {
             _displayName = data['member_name'] ?? _displayName;
-            _displayFlat = data['flat_no'] ?? _displayFlat;
-            _maintenanceDue = double.tryParse((data['previous_outstanding'] ?? 0).toString()) ?? 0;
+            _displayFlat = fNo;
+            _maintenanceDue = netDue < 0 ? 0.0 : netDue;
             _isLoadingMember = false;
           });
         }
@@ -246,7 +280,13 @@ class _ResidentDashboardState extends State<ResidentDashboard> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: _currentIndex == 3
-          ? ProfileView(isSuperadmin: widget.isSuperadmin)
+          ? ProfileView(
+              isSuperadmin: widget.isSuperadmin,
+              societyCode: widget.societyCode,
+              flatNo: widget.flatNo,
+              username: widget.username,
+              userRole: widget.role,
+            )
           : _currentIndex == 0
               ? _buildHomeView()
               : const Center(child: Text('Module under construction', style: TextStyle(color: AppColors.textMuted, fontSize: 16))),
